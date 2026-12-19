@@ -10,9 +10,9 @@ import {
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  DEFAULT_SETTINGS, STORAGE_KEY, addDays, dayNum, dayShort, entryMinutes, estimatePay,
+  STORAGE_KEY, addDays, dayNum, dayShort, entryMinutes, estimatePay,
   fmtDate, fmtDecimal, fmtEuro, fmtHours, fmtWeek, isValidTime, isoWeek, monthName,
-  sampleData, sortEntries, summarizeMonth, summarizeWeek, toCSV, toMin, today, uid,
+  emptyData, parseStored, sortEntries, summarizeMonth, summarizeWeek, toCSV, toMin, today, uid,
   weekDays, weekReport, weekStart,
 } from '../shared/core';
 import type { Data, Entry, Settings } from '../shared/core';
@@ -58,12 +58,8 @@ function Root() {
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
-      .then(raw => {
-        if (!raw) return setData(sampleData());
-        const d = JSON.parse(raw) as Data;
-        setData({ entries: d.entries ?? [], settings: { ...DEFAULT_SETTINGS, ...d.settings } });
-      })
-      .catch(() => setData(sampleData()));
+      .then(raw => setData(parseStored(raw)))
+      .catch(() => setData(emptyData()));
   }, []);
 
   useEffect(() => {
@@ -130,7 +126,6 @@ function Root() {
         {tab === 'reglages' && (
           <SettingsView s={s} set={setSettings} count={data.entries.length} wide={wide}
             onExport={() => share(JSON.stringify(data))}
-            onSample={() => { const b = data; setData(sampleData()); notify('Exemple rechargé', b); }}
             onClear={() => Alert.alert('Tout effacer ?', `${data.entries.length} saisies seront supprimées.`, [
               { text: 'Annuler', style: 'cancel' },
               { text: 'Effacer', style: 'destructive', onPress: () => { const b = data; setData({ entries: [], settings: s }); notify('Saisies effacées', b); } },
@@ -239,6 +234,7 @@ function WeekView({ data, monday, setMonday, wide, onAdd, onEdit, onShare }: {
         </View>
 
         <View style={[st.days, wide && st.right]}>
+          {!w.total && <Text style={{ color: t.soft, fontSize: 15, marginBottom: 4 }}>Aucune heure cette semaine. Appuyez sur + à côté d'un jour, ou sur Ajouter.</Text>}
           {weekDays(monday).map(d => {
             const list = sortEntries(data.entries.filter(e => e.date === d));
             const tot = list.reduce((a, e) => a + entryMinutes(e), 0);
@@ -333,9 +329,9 @@ function NumField({ label, value, onChange }: { label: string; value: number; on
   );
 }
 
-function SettingsView({ s, set, count, wide, onExport, onSample, onClear }: {
+function SettingsView({ s, set, count, wide, onExport, onClear }: {
   s: Settings; set: (p: Partial<Settings>) => void; count: number; wide: boolean
-  onExport: () => void; onSample: () => void; onClear: () => void
+  onExport: () => void; onClear: () => void
 }) {
   const t = useT();
   return (
@@ -359,7 +355,6 @@ function SettingsView({ s, set, count, wide, onExport, onSample, onClear }: {
         <View style={[st.panel, { backgroundColor: t.card, gap: 12 }, wide && st.right]}>
           <Text style={[st.h2, { color: t.ink }]}>Mes données</Text>
           <Btn label="Exporter une sauvegarde" color={t.ink} onPress={onExport} />
-          <Btn label="Recharger l'exemple" color={t.ink} onPress={onSample} />
           <Btn label="Effacer toutes les saisies" color={t.danger} onPress={onClear} />
         </View>
       </View>

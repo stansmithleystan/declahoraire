@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   DEFAULT_SETTINGS, STORAGE_KEY, addDays, dayNum, dayShort, entryMinutes, estimatePay,
   fmtDate, fmtDecimal, fmtEuro, fmtHours, fmtWeek, isValidTime, isoWeek, monthName,
-  sampleData, sortEntries, summarizeMonth, summarizeWeek, toCSV, today, uid, weekDays,
+  emptyData, parseStored, sortEntries, summarizeMonth, summarizeWeek, toCSV, today, uid, weekDays,
   weekReport, weekStart,
 } from '../../shared/core'
 import type { Data, Entry, Settings } from '../../shared/core'
@@ -11,14 +11,8 @@ type Tab = 'semaine' | 'mois' | 'reglages'
 type Draft = Omit<Entry, 'pause'> & { pause: string }
 
 function load(): Data {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const d = JSON.parse(raw) as Data
-      return { entries: d.entries ?? [], settings: { ...DEFAULT_SETTINGS, ...d.settings } }
-    }
-  } catch { /* stockage indisponible */ }
-  return sampleData()
+  try { return parseStored(localStorage.getItem(STORAGE_KEY)) }
+  catch { return emptyData() }
 }
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
@@ -124,8 +118,7 @@ export default function App() {
                 notify(`${d.entries.length} saisies importées`, before)
               } catch { notify('Fichier de sauvegarde invalide') }
             }}
-            onClear={() => { const before = data; setData({ entries: [], settings: data.settings }); notify('Toutes les saisies ont été effacées', before) }}
-            onSample={() => { const before = data; setData(sampleData()); notify('Exemple rechargé', before) }} />
+            onClear={() => { const before = data; setData({ entries: [], settings: data.settings }); notify('Toutes les saisies ont été effacées', before) }} />
         )}
       </main>
 
@@ -192,6 +185,7 @@ function Week({ data, monday, setMonday, onAdd, onEdit, onCopy }: {
         </section>
 
         <section className="days" aria-label="Jours de la semaine">
+          {!w.total && <p className="emptyst">Aucune heure cette semaine. Appuyez sur + à côté d'un jour, ou sur Ajouter.</p>}
           {weekDays(monday).map(d => {
             const list = sortEntries(data.entries.filter(e => e.date === d))
             const tot = list.reduce((a, e) => a + entryMinutes(e), 0)
@@ -281,9 +275,9 @@ function Month({ data, month, setMonth, onCopy, openWeek }: {
 }
 
 /* ---------------- Réglages ---------------- */
-function SettingsView({ s, set, count, onExport, onImport, onClear, onSample }: {
+function SettingsView({ s, set, count, onExport, onImport, onClear }: {
   s: Settings; set: (p: Partial<Settings>) => void; count: number
-  onExport: () => void; onImport: (txt: string) => void; onClear: () => void; onSample: () => void
+  onExport: () => void; onImport: (txt: string) => void; onClear: () => void
 }) {
   const [confirm, setConfirm] = useState(false)
   const [imp, setImp] = useState('')
@@ -310,7 +304,6 @@ function SettingsView({ s, set, count, onExport, onImport, onClear, onSample }: 
           <button className="ghost dark" onClick={onExport}>Copier une sauvegarde (JSON)</button>
           <label>Restaurer une sauvegarde<textarea id="import" rows={3} value={imp} onChange={e => setImp(e.target.value)} placeholder="Collez ici une sauvegarde JSON" /></label>
           <button className="ghost dark" disabled={!imp.trim()} onClick={() => { onImport(imp); setImp('') }}>Restaurer</button>
-          <button className="ghost dark" onClick={onSample}>Recharger l'exemple</button>
           {!confirm
             ? <button className="danger" onClick={() => setConfirm(true)}>Effacer toutes les saisies</button>
             : <div className="confirm"><span>Effacer {count} saisies ?</span><button className="danger" onClick={() => { onClear(); setConfirm(false) }}>Oui, effacer</button><button className="ghost dark" onClick={() => setConfirm(false)}>Non</button></div>}

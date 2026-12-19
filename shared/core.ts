@@ -240,20 +240,22 @@ export function toCSV(entries: Entry[]) {
   return ['Date;Début;Fin;Pause (min);Heures;Mission;Note', ...rows].join('\n');
 }
 
-/** Exemple de données pour un premier lancement. */
-export function sampleData(): Data {
-  const mon = weekStart(today());
-  const prev = addDays(mon, -7);
-  const mk = (date: string, start: string, end: string, pause: number, mission: string): Entry => ({
-    id: uid(), date, start, end, pause, mission,
-  });
-  const entries: Entry[] = [];
-  for (let i = 0; i < 5; i++) entries.push(mk(addDays(prev, i), '07:30', i === 4 ? '15:00' : '16:30', 60, 'Logistique Nord'));
-  const t = today();
-  for (let i = 0; i < 5; i++) {
-    const d = addDays(mon, i);
-    if (d > t) break;
-    entries.push(mk(d, '08:00', i === 2 ? '18:30' : '17:00', 45, 'Logistique Nord'));
+/** Données vides pour un premier lancement. */
+export const emptyData = (): Data => ({ entries: [], settings: { ...DEFAULT_SETTINGS } });
+
+/** Lit les données enregistrées. Retire au passage l'exemple fourni par les
+ * premières versions de l'app (« Agence exemple » / « Logistique Nord »). */
+export function parseStored(raw: string | null): Data {
+  if (!raw) return emptyData();
+  const d = JSON.parse(raw) as Partial<Data>;
+  const settings = { ...DEFAULT_SETTINGS, ...d.settings };
+  let entries = Array.isArray(d.entries) ? d.entries : [];
+  if (settings.agency === 'Agence exemple') {
+    settings.agency = '';
+    entries = entries.filter(
+      e => !(e.mission === 'Logistique Nord' && !e.note &&
+        ((e.start === '07:30' && e.pause === 60) || (e.start === '08:00' && e.pause === 45))),
+    );
   }
-  return { entries, settings: { ...DEFAULT_SETTINGS, agency: 'Agence exemple' } };
+  return { entries, settings };
 }
