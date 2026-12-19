@@ -1,0 +1,161 @@
+:root {
+  color-scheme: light dark;
+  --green: #00a86b;
+  --pink: #ffd6e0;
+  --bg: light-dark(#ffffff, #04140d);
+  --ink: light-dark(#0b0f0d, #eef7f2);
+  --soft: light-dark(#5a6560, #9fb3a9);
+  --line: light-dark(#e4ebe7, #163326);
+  --card: light-dark(#f4f8f6, #0a2218);
+  --hero: light-dark(#00a86b, #00a86b);
+  --hero-ink: #04140d;
+  --danger: light-dark(#c4223f, #ff7f97);
+  font-family: 'Schibsted Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+:root[data-theme=light] { color-scheme: light }
+:root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box; min-width: 0 }
+html, body { height: 100% }
+body { margin: 0; background: var(--bg); color: var(--ink); font-size: 16px; line-height: 1.5; overflow-x: clip; -webkit-tap-highlight-color: transparent }
+button, input, textarea { font: inherit; color: inherit }
+button { cursor: pointer; border: 0; background: none }
+button:disabled { opacity: .45; cursor: default }
+:focus-visible { outline: 3px solid var(--green); outline-offset: 2px }
+h1, h2 { margin: 0; line-height: 1.05 }
+
+/* ---------- Structure : mobile d'abord ---------- */
+.app { min-height: 100%; padding-bottom: calc(84px + env(safe-area-inset-bottom)) }
+main { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, env(safe-area-inset-left)) 24px max(16px, env(safe-area-inset-right)) }
+
+.nav { position: fixed; inset: auto 0 0 0; z-index: 10; display: flex; justify-content: space-around; background: var(--bg); border-top: 1px solid var(--line); padding: 6px 8px calc(6px + env(safe-area-inset-bottom)) }
+.nav .brand { display: none }
+.nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 56px; justify-content: center; border-radius: 14px; font-size: 13px; font-weight: 500; color: var(--soft) }
+.nav button.on { color: var(--ink); background: var(--pink) }
+:root .nav button.on { color: #04140d }
+
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: calc(14px + env(safe-area-inset-top)) 0 14px }
+.pager { display: flex; align-items: center; gap: 10px }
+.pager h1 { font-size: clamp(28px, 7vw, 44px); font-weight: 800; letter-spacing: -.02em }
+.pager p { margin: 4px 0 0; color: var(--soft) }
+.pager button { width: 44px; height: 44px; border-radius: 50%; background: var(--card); font-size: 26px; line-height: 1; flex: none }
+.chip { min-height: 44px; padding: 0 16px; border-radius: 22px; border: 2px solid var(--ink); font-weight: 700 }
+
+.cols { display: grid; gap: 16px }
+
+/* ---------- Carte principale (bloc vert) ---------- */
+.hero { background: var(--hero); color: var(--hero-ink); border-radius: 24px; padding: 22px 20px }
+.big { font-size: clamp(64px, 18vw, 112px); font-weight: 800; letter-spacing: -.04em; line-height: .95 }
+.sub { margin: 6px 0 18px; font-weight: 500 }
+.meter { position: relative; height: 18px; border-radius: 9px; background: rgba(4, 20, 13, .18); display: flex; margin: 26px 0 18px }
+.meter i { display: block; height: 100%; background: #04140d; border-radius: 9px 0 0 9px; transition: width .3s }
+.meter i.ot { background: var(--pink); border-radius: 0 9px 9px 0 }
+.meter b { position: absolute; top: -8px; bottom: -8px; width: 2px; background: #04140d }
+.meter b span { position: absolute; bottom: 100%; transform: translateX(-50%); font-size: 13px; font-weight: 700 }
+.figs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 18px }
+.figs div { background: rgba(255, 255, 255, .22); border-radius: 14px; padding: 10px 12px }
+.figs div:last-child { background: var(--pink) }
+dt { font-size: 13px; font-weight: 500 }
+dd { margin: 0; font-size: 24px; font-weight: 800; white-space: nowrap }
+.pay { margin: 0 0 18px; display: grid; gap: 2px }
+.pay div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(4, 20, 13, .2) }
+.pay dd { font-size: 18px }
+.pay .tot { border: 0; background: var(--pink); border-radius: 14px; padding: 12px 14px; margin-top: 8px }
+.pay .tot dd { font-size: 26px }
+.pay .tot dt { font-size: 16px; font-weight: 700; align-self: center }
+
+.ghost { width: 100%; min-height: 48px; border-radius: 14px; border: 2px solid #04140d; font-weight: 700; color: #04140d }
+.ghost.dark { border-color: var(--ink); color: var(--ink) }
+.ghost:hover:not(:disabled) { background: rgba(4, 20, 13, .08) }
+
+/* ---------- Jours ---------- */
+.days { display: grid; gap: 8px; align-content: start }
+.day { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto 44px; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; border-radius: 18px; background: var(--card); min-height: 64px }
+.day.today { box-shadow: inset 0 0 0 2px var(--green) }
+.day.empty { background: transparent; border: 1px dashed var(--line) }
+.date { text-align: center; line-height: 1.1 }
+.date span { display: block; font-size: 13px; color: var(--soft) }
+.date strong { font-size: 24px; font-weight: 800 }
+.items { display: grid; gap: 4px }
+.item { text-align: left; padding: 6px 10px; border-radius: 12px; background: var(--bg); display: grid; min-height: 44px }
+.item:hover { box-shadow: inset 0 0 0 2px var(--green) }
+.time { font-weight: 700; font-variant-numeric: tabular-nums }
+.mis { font-size: 13px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rest { color: var(--soft); font-size: 15px }
+.dtot { font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums }
+.plus { width: 44px; height: 44px; border-radius: 50%; background: var(--pink); color: #04140d; font-size: 24px; font-weight: 700 }
+
+.fine { color: var(--soft); font-size: 13px; margin: 16px 0 0 }
+
+/* ---------- Panneaux ---------- */
+.panel { background: var(--card); border-radius: 24px; padding: 20px }
+.panel h2 { font-size: 22px; font-weight: 800; margin-bottom: 14px }
+.emptyst { color: var(--soft) }
+.bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px }
+.bars button { width: 100%; display: grid; grid-template-columns: 92px minmax(0, 1fr) 58px; align-items: center; gap: 10px; min-height: 48px; text-align: left; border-radius: 12px; padding: 4px 6px }
+.bars button:hover { background: var(--bg) }
+.lbl { font-weight: 700; line-height: 1.15 }
+.lbl small { display: block; font-weight: 400; font-size: 13px; color: var(--soft) }
+.track { display: flex; height: 14px; border-radius: 7px; background: var(--line) }
+.track i { background: var(--green); border-radius: 7px 0 0 7px }
+.track i.ot { background: #ff8fab; border-radius: 0 7px 7px 0 }
+.val { font-weight: 800; text-align: right; font-variant-numeric: tabular-nums }
+
+.form { display: grid; gap: 12px; align-content: start }
+label { display: grid; gap: 6px; font-size: 14px; font-weight: 500 }
+input, textarea { width: 100%; min-height: 48px; font-size: 16px; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--line); background: var(--bg) }
+textarea { resize: vertical }
+input:focus, textarea:focus { border-color: var(--green); outline: none }
+.row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.danger { min-height: 48px; border-radius: 14px; padding: 0 18px; font-weight: 700; color: var(--danger); border: 2px solid currentColor }
+.confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.confirm span { flex-basis: 100%; font-weight: 700 }
+.confirm button { flex: 1; width: auto }
+
+/* ---------- Bouton ajouter ---------- */
+.fab { position: fixed; z-index: 11; right: max(16px, env(safe-area-inset-right)); bottom: calc(92px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 6px; height: 56px; padding: 0 22px 0 16px; border-radius: 28px; background: #04140d; color: #fff; font-weight: 700; box-shadow: 0 8px 24px rgba(0, 0, 0, .25) }
+:root[data-theme=dark] .fab { background: var(--pink); color: #04140d }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .fab { background: var(--pink); color: #04140d } }
+
+/* ---------- Feuille de saisie ---------- */
+.scrim { position: fixed; inset: 0; z-index: 20; background: rgba(4, 20, 13, .5); display: flex; align-items: flex-end; justify-content: center }
+.sheet { width: 100%; max-width: 520px; max-height: 92%; overflow-y: auto; background: var(--bg); border-radius: 24px 24px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); display: grid; gap: 12px; animation: up .22s ease-out }
+@keyframes up { from { transform: translateY(40px); opacity: 0 } }
+.sheethead { display: flex; justify-content: space-between; align-items: center }
+.sheethead h2 { font-size: 24px; font-weight: 800 }
+.x { width: 44px; height: 44px; border-radius: 50%; background: var(--card); font-size: 26px }
+.presets { display: flex; flex-wrap: wrap; gap: 6px }
+.presets button { min-height: 40px; padding: 0 14px; border-radius: 20px; background: var(--card); font-weight: 500 }
+.presets button.on { background: var(--pink); color: #04140d; font-weight: 700 }
+.sum { display: flex; align-items: baseline; gap: 10px; background: var(--green); color: #04140d; border-radius: 14px; padding: 10px 14px }
+.sum strong { font-size: 28px; font-weight: 800 }
+.sum small { margin-left: auto; font-weight: 500 }
+.actions { display: flex; gap: 10px }
+.primary { flex: 1; min-height: 52px; border-radius: 14px; background: #04140d; color: #fff; font-weight: 800; font-size: 17px }
+:root[data-theme=dark] .primary { background: var(--pink); color: #04140d }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .primary { background: var(--pink); color: #04140d } }
+
+.toast { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(160px + env(safe-area-inset-bottom)); width: min(92vw, 440px); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 12px 12px 16px; border-radius: 14px; background: #04140d; color: #fff; box-shadow: 0 8px 24px rgba(0, 0, 0, .3) }
+.toast button { min-height: 40px; padding: 0 12px; border-radius: 10px; color: var(--pink); font-weight: 800 }
+
+/* ---------- Tablette ---------- */
+@media (min-width: 700px) {
+  .figs { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .sheet { border-radius: 24px; margin-bottom: auto; margin-top: auto }
+  .scrim { align-items: center; padding: 16px }
+}
+
+/* ---------- Ordinateur : navigation latérale + 2 colonnes ---------- */
+@media (min-width: 1000px) {
+  .app { display: grid; grid-template-columns: 220px minmax(0, 1fr); padding-bottom: 0 }
+  .nav { position: sticky; top: 0; height: 100vh; flex-direction: column; justify-content: flex-start; gap: 6px; border-top: 0; border-right: 1px solid var(--line); padding: 24px 14px }
+  .nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; line-height: 1.1; margin: 0 6px 24px }
+  .nav button { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 0 14px; font-size: 16px; min-height: 48px }
+  main { width: 100%; padding: 0 32px 32px }
+  .top { padding-top: 32px }
+  .cols { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start }
+  .hero { position: sticky; top: 24px; padding: 28px }
+  .figs { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .fab { bottom: 32px; right: 32px }
+  .toast { bottom: 32px }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
