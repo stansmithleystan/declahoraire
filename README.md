@@ -2,6 +2,8 @@
 
 Application de suivi des heures pour intérimaires : saisie quotidienne (début, fin, pause, mission), total hebdomadaire, heures supplémentaires (25 % de la 36e à la 43e heure, 50 % au-delà), estimation du brut avec IFM (10 %) et indemnité de congés payés (10 %), résumé mensuel et relevé à envoyer à l'agence.
 
+En ligne : https://stansmithleystan.github.io/declahoraire/
+
 Deux versions partagent la même logique de calcul (`shared/core.ts`) :
 
 | Dossier   | Techno                                        | Cible                                    |
