@@ -17,6 +17,9 @@ export type Settings = {
   threshold: number; // durée légale hebdo (h)
   ifm: number; // indemnité de fin de mission (%)
   iccp: number; // indemnité compensatrice de congés payés (%)
+  name: string; // nom de l'intérimaire (signature du relevé)
+  email: string; // e-mail de l'agence
+  mission: string; // mission par défaut
 };
 
 export type Data = { entries: Entry[]; settings: Settings };
@@ -27,6 +30,9 @@ export const DEFAULT_SETTINGS: Settings = {
   threshold: 35,
   ifm: 10,
   iccp: 10,
+  name: '',
+  email: '',
+  mission: '',
 };
 
 export const STORAGE_KEY = 'mes-heures-interim/v1';
@@ -109,6 +115,7 @@ export const isValidTime = (s: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 
 /** Minutes travaillées pour une saisie (gère le passage de minuit). */
 export const entryMinutes = (e: Pick<Entry, 'start' | 'end' | 'pause'>) => {
+  if (!isValidTime(e.start) || !isValidTime(e.end)) return 0; // saisie incomplète
   let span = toMin(e.end) - toMin(e.start);
   if (span <= 0) span += 24 * 60;
   return Math.max(0, span - (e.pause || 0));
@@ -150,7 +157,7 @@ export function summarizeWeek(entries: Entry[], monday: string, s: Settings): We
   const gross = normal * rate + ot25 * rate * 1.25 + ot50 * rate * 1.5;
   return {
     monday, total, normal, ot25, ot50, gross,
-    days: new Set(list.map(e => e.date)).size,
+    days: new Set(list.filter(e => entryMinutes(e)).map(e => e.date)).size,
   };
 }
 
@@ -191,7 +198,7 @@ export function summarizeMonth(entries: Entry[], year: number, month: number, s:
     const w = summarizeWeek(entries, m, s);
     const inside = entries
       .filter(e => inMonth(e.date) && e.date >= m && e.date <= addDays(m, 6))
-      .reduce((a, e) => { days.add(e.date); return a + entryMinutes(e); }, 0);
+      .reduce((a, e) => { const m = entryMinutes(e); if (m) days.add(e.date); return a + m; }, 0);
     if (!w.total) continue;
     const share = inside / w.total;
     weeks.push(w);
@@ -205,29 +212,64 @@ export function summarizeMonth(entries: Entry[], year: number, month: number, s:
 export const sortEntries = (list: Entry[]) =>
   [...list].sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
 
-/** Relevé d'heures texte (à copier / partager à l'agence). */
+const DAY_LONG = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+/** "Lundi" … "Dimanche" */
+export const dayLong = (iso: string) => DAY_LONG[(fromISO(iso).getDay() + 6) % 7];
+/** "14/12" */
+export const fmtShort = (iso: string) => {
+  const d = fromISO(iso);
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+};
+/** "du 14 au 20 décembre 2026" */
+export const fmtWeekLong = (mondayIso: string) => {
+  const a = fromISO(mondayIso);
+  const b = fromISO(addDays(mondayIso, 6));
+  return `du ${a.getDate()}${a.getMonth() !== b.getMonth() ? ' ' + MONTHS[a.getMonth()] : ''} au ${b.getDate()} ${MONTHS[b.getMonth()]} ${b.getFullYear()}`;
+};
+
+/** Une saisie par jour : renvoie celle du jour (ou undefined). */
+export const entryOf = (entries: Entry[], date: string) => entries.find(e => e.date === date);
+
+/** Remplace (ou crée, ou supprime si `patch` est null) la saisie d'un jour. */
+export function setDay(entries: Entry[], date: string, patch: Partial<Entry> | null): Entry[] {
+  const rest = entries.filter(e => e.date !== date);
+  if (!patch) return rest;
+  const cur = entryOf(entries, date) ?? { id: uid(), date, start: '', end: '', pause: 0, mission: '' };
+  return [...rest, { ...cur, ...patch, date }];
+}
+
+/** Relevé d'heures texte (à copier ou envoyer à l'agence). */
 export function weekReport(entries: Entry[], monday: string, s: Settings) {
   const w = summarizeWeek(entries, monday, s);
-  const lines = [
-    `Relevé d'heures – semaine ${isoWeek(monday)} (${fmtWeek(monday)})`,
-    s.agency ? `Agence : ${s.agency}` : '',
-    '',
-  ].filter((l, i) => l || i === 2);
+  const end = addDays(monday, 6);
+  const L = [`Relevé d'heures – semaine ${isoWeek(monday)} (du ${fmtShort(monday)} au ${fmtShort(end)}/${fromISO(end).getFullYear()})`];
+  if (s.name) L.push(`Intérimaire : ${s.name}`);
+  if (s.agency) L.push(`Agence : ${s.agency}`);
+  if (s.mission) L.push(`Mission : ${s.mission}`);
+  L.push('');
   for (const d of weekDays(monday)) {
-    const list = sortEntries(entries.filter(e => e.date === d));
+    const list = sortEntries(entries.filter(e => e.date === d)).filter(e => entryMinutes(e));
+    if (!list.length) { L.push(`${dayLong(d)} ${fmtShort(d)} : repos`); continue; }
     for (const e of list) {
-      lines.push(
-        `${fmtDate(d)} · ${e.start}–${e.end}` +
+      L.push(
+        `${dayLong(d)} ${fmtShort(d)} : ${e.start} – ${e.end}` +
           (e.pause ? ` (pause ${e.pause} min)` : '') +
-          ` · ${fmtHours(entryMinutes(e))}` +
-          (e.mission ? ` · ${e.mission}` : ''),
+          ` = ${fmtHours(entryMinutes(e))}` +
+          (e.mission && e.mission !== s.mission ? ` – ${e.mission}` : ''),
       );
     }
   }
-  lines.push('', `Total : ${fmtHours(w.total)} (${fmtDecimal(w.total)} h)`);
-  if (w.ot25) lines.push(`Heures sup. 25 % : ${fmtHours(w.ot25)}`);
-  if (w.ot50) lines.push(`Heures sup. 50 % : ${fmtHours(w.ot50)}`);
-  return lines.join('\n');
+  L.push('', `TOTAL SEMAINE : ${fmtHours(w.total)} (${fmtDecimal(w.total)} h)`);
+  if (w.ot25) L.push(`Heures sup. à 25 % : ${fmtHours(w.ot25)}`);
+  if (w.ot50) L.push(`Heures sup. à 50 % : ${fmtHours(w.ot50)}`);
+  if (s.name) L.push('', 'Cordialement,', s.name);
+  return L.join('\n');
+}
+
+/** Lien mailto: pré-rempli avec le relevé de la semaine. */
+export function mailtoUrl(entries: Entry[], monday: string, s: Settings) {
+  const subject = `Relevé d'heures semaine ${isoWeek(monday)}${s.name ? ' – ' + s.name : ''}`;
+  return `mailto:${encodeURIComponent(s.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(weekReport(entries, monday, s))}`;
 }
 
 export function toCSV(entries: Entry[]) {

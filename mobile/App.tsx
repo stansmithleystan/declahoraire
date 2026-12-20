@@ -4,563 +4,417 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share,
-  StatusBar, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions,
+  Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Share,
+  StatusBar, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  STORAGE_KEY, addDays, dayNum, dayShort, entryMinutes, estimatePay,
-  fmtDate, fmtDecimal, fmtEuro, fmtHours, fmtWeek, isValidTime, isoWeek, monthName,
-  emptyData, parseStored, sortEntries, summarizeMonth, summarizeWeek, toCSV, toMin, today, uid,
-  weekDays, weekReport, weekStart,
+  STORAGE_KEY, addDays, dayLong, emptyData, entryMinutes, entryOf, estimatePay, fmtDecimal,
+  fmtEuro, fmtHours, fmtShort, fmtWeek, fmtWeekLong, isValidTime, isoWeek, mailtoUrl, monthName,
+  parseStored, setDay, summarizeMonth, summarizeWeek, toCSV, today, weekDays, weekReport, weekStart,
 } from '../shared/core';
 import type { Data, Entry, Settings } from '../shared/core';
 
-type Tab = 'semaine' | 'mois' | 'reglages';
-type Draft = Omit<Entry, 'pause'> & { pause: string };
-
-const GREEN = '#00a86b';
-const PINK = '#ffd6e0';
-const NIGHT = '#04140d';
-
-const light = { bg: '#ffffff', ink: '#0b0f0d', soft: '#5a6560', line: '#e4ebe7', card: '#f4f8f6', danger: '#c4223f' };
-const dark = { bg: NIGHT, ink: '#eef7f2', soft: '#9fb3a9', line: '#163326', card: '#0a2218', danger: '#ff7f97' };
-type Theme = typeof light;
-const ThemeCtx = React.createContext<Theme>(light);
-const useT = () => React.useContext(ThemeCtx);
+// Palette bleu nuit
+const C = {
+  bg: '#0a2540', card: '#123459', field: '#0d2c4d', line: '#24507d',
+  ink: '#ffffff', soft: '#b9cde3', mute: '#7f9bb9', zero: '#5f7d9c',
+  sky: '#8fd3ff', pink: '#ff5c8a',
+};
+const SCALE = 48;
 
 export default function App() {
-  const scheme = useColorScheme();
-  const t = scheme === 'dark' ? dark : light;
   return (
     <SafeAreaProvider>
-      <ThemeCtx.Provider value={t}>
-        <StatusBar barStyle={scheme === 'dark' ? 'light-content' : 'dark-content'} />
-        <Root />
-      </ThemeCtx.Provider>
+      <StatusBar barStyle="light-content" />
+      <Root />
     </SafeAreaProvider>
   );
 }
 
 function Root() {
-  const t = useT();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const wide = width >= 820;
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [data, setData] = useState<Data | null>(null);
-  const [tab, setTab] = useState<Tab>('semaine');
   const [monday, setMonday] = useState(() => weekStart(today()));
-  const [month, setMonth] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [toast, setToast] = useState<{ text: string; undo?: Data } | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [status, setStatus] = useState('Chargement…');
+  const loaded = useRef(false);
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
       .then(raw => setData(parseStored(raw)))
-      .catch(() => setData(emptyData()));
+      .catch(() => setData(emptyData()))
+      .finally(() => setStatus('Prêt. Tes heures sont enregistrées automatiquement.'));
   }, []);
 
   useEffect(() => {
-    if (data) AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+    if (!data) return;
+    if (!loaded.current) { loaded.current = true; return; }
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+      .then(() => setStatus('Enregistré ✓'))
+      .catch(() => setStatus('Pas enregistré : réessaie.'));
   }, [data]);
 
   const missions = useMemo(() => [...new Set((data?.entries ?? []).map(e => e.mission).filter(Boolean))], [data]);
 
-  if (!data) return <View style={{ flex: 1, backgroundColor: t.bg }} />;
-  const s = data.settings;
-
-  const notify = (text: string, undo?: Data) => {
-    clearTimeout(timer.current);
-    setToast({ text, undo });
-    timer.current = setTimeout(() => setToast(null), 5000);
-  };
-  const share = (message: string) => Share.share({ message }).catch(() => {});
-
-  const openNew = (date: string) => {
-    const last = sortEntries(data.entries).at(-1);
-    setDraft({ id: '', date, start: last?.start ?? '08:00', end: last?.end ?? '17:00', pause: String(last?.pause ?? 60), mission: last?.mission ?? '', note: '' });
-  };
-  const save = (d: Draft) => {
-    const e: Entry = { ...d, pause: Math.max(0, parseInt(d.pause, 10) || 0), id: d.id || uid() };
-    setData(p => p && ({ ...p, entries: d.id ? p.entries.map(x => (x.id === d.id ? e : x)) : [...p.entries, e] }));
-    setDraft(null);
-    notify(d.id ? 'Saisie modifiée' : `${fmtHours(entryMinutes(e))} ajoutées le ${fmtDate(e.date)}`);
-  };
-  const remove = (id: string) => {
-    const before = data;
-    setData(p => p && ({ ...p, entries: p.entries.filter(x => x.id !== id) }));
-    setDraft(null);
-    notify('Saisie supprimée', before);
-  };
-  const setSettings = (patch: Partial<Settings>) => setData(p => p && ({ ...p, settings: { ...p.settings, ...patch } }));
-
-  const TABS: [Tab, string][] = [['semaine', 'Semaine'], ['mois', 'Mois'], ['reglages', 'Réglages']];
-  const thisWeek = monday <= today() && today() <= addDays(monday, 6);
-
-  return (
-    <View style={[st.fill, { backgroundColor: t.bg, flexDirection: wide ? 'row' : 'column' }]}>
-      {wide && (
-        <View style={[st.side, { paddingTop: insets.top + 24, borderColor: t.line }]}>
-          <Text style={[st.brand, { color: t.ink }]}>Mes heures{'\n'}d'intérim</Text>
-          {TABS.map(([id, label]) => (
-            <Pressable key={id} onPress={() => setTab(id)} style={[st.sideBtn, tab === id && { backgroundColor: PINK }]}>
-              <Text style={[st.tabTxt, { color: tab === id ? NIGHT : t.soft }]}>{label}</Text>
-            </Pressable>
-          ))}
-        </View>
-      )}
-
-      <ScrollView style={st.fill} contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: 140, paddingHorizontal: Math.max(16, insets.left), maxWidth: 1240, width: '100%', alignSelf: 'center' }}>
-        {tab === 'semaine' && (
-          <WeekView data={data} monday={monday} setMonday={setMonday} wide={wide} onAdd={openNew}
-            onEdit={e => setDraft({ ...e, pause: String(e.pause), note: e.note ?? '' })}
-            onShare={() => share(weekReport(data.entries, monday, s))} />
-        )}
-        {tab === 'mois' && (
-          <MonthView data={data} month={month} setMonth={setMonth} wide={wide}
-            onShare={() => share(toCSV(data.entries.filter(e => e.date.startsWith(`${month.y}-${String(month.m + 1).padStart(2, '0')}`))))}
-            openWeek={m => { setMonday(m); setTab('semaine'); }} />
-        )}
-        {tab === 'reglages' && (
-          <SettingsView s={s} set={setSettings} count={data.entries.length} wide={wide}
-            onExport={() => share(JSON.stringify(data))}
-            onClear={() => Alert.alert('Tout effacer ?', `${data.entries.length} saisies seront supprimées.`, [
-              { text: 'Annuler', style: 'cancel' },
-              { text: 'Effacer', style: 'destructive', onPress: () => { const b = data; setData({ entries: [], settings: s }); notify('Saisies effacées', b); } },
-            ])} />
-        )}
-      </ScrollView>
-
-      {tab === 'semaine' && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Ajouter des heures"
-          onPress={() => openNew(thisWeek ? today() : monday)}
-          style={[st.fab, { bottom: (wide ? 24 : 84) + insets.bottom, backgroundColor: t === dark ? PINK : NIGHT }]}>
-          <Text style={[st.fabTxt, { color: t === dark ? NIGHT : '#fff' }]}>＋  Ajouter</Text>
-        </Pressable>
-      )}
-
-      {!wide && (
-        <View style={[st.tabbar, { paddingBottom: insets.bottom + 6, backgroundColor: t.bg, borderColor: t.line }]}>
-          {TABS.map(([id, label]) => (
-            <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} onPress={() => setTab(id)}
-              style={[st.tabBtn, tab === id && { backgroundColor: PINK }]}>
-              <Text style={[st.tabTxt, { color: tab === id ? NIGHT : t.soft }]}>{label}</Text>
-            </Pressable>
-          ))}
-        </View>
-      )}
-
-      {toast && (
-        <View style={[st.toast, { bottom: (wide ? 96 : 156) + insets.bottom }]}>
-          <Text style={st.toastTxt}>{toast.text}</Text>
-          {toast.undo && (
-            <Pressable onPress={() => { setData(toast.undo!); setToast(null); }} hitSlop={10}>
-              <Text style={st.undo}>Annuler</Text>
-            </Pressable>
-          )}
-        </View>
-      )}
-
-      <EntrySheet draft={draft} missions={missions} onClose={() => setDraft(null)} onSave={save} onDelete={remove} />
-    </View>
-  );
-}
-
-/* ---------------- Éléments communs ---------------- */
-function Pager({ title, sub, onPrev, onNext }: { title: string; sub: string; onPrev?: () => void; onNext?: () => void }) {
-  const t = useT();
-  return (
-    <View style={st.pager}>
-      {onPrev && <Pressable accessibilityLabel="Précédent" onPress={onPrev} style={[st.round, { backgroundColor: t.card }]}><Text style={[st.arrow, { color: t.ink }]}>‹</Text></Pressable>}
-      <View style={st.fill}>
-        <Text style={[st.h1, { color: t.ink }]} numberOfLines={1} adjustsFontSizeToFit>{title}</Text>
-        <Text style={{ color: t.soft, fontSize: 15 }}>{sub}</Text>
-      </View>
-      {onNext && <Pressable accessibilityLabel="Suivant" onPress={onNext} style={[st.round, { backgroundColor: t.card }]}><Text style={[st.arrow, { color: t.ink }]}>›</Text></Pressable>}
-    </View>
-  );
-}
-
-function Btn({ label, onPress, color = NIGHT, style }: { label: string; onPress: () => void; color?: string; style?: object }) {
-  return (
-    <Pressable onPress={onPress} style={({ pressed }) => [st.ghost, { borderColor: color, opacity: pressed ? 0.6 : 1 }, style]}>
-      <Text style={[st.ghostTxt, { color }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-/* ---------------- Semaine ---------------- */
-function WeekView({ data, monday, setMonday, wide, onAdd, onEdit, onShare }: {
-  data: Data; monday: string; setMonday: (m: string) => void; wide: boolean
-  onAdd: (d: string) => void; onEdit: (e: Entry) => void; onShare: () => void
-}) {
-  const t = useT();
+  if (!data) return <View style={[st.fill, { backgroundColor: C.bg }]} />;
   const s = data.settings;
   const w = summarizeWeek(data.entries, monday, s);
   const pay = estimatePay(w.gross, s);
   const th = s.threshold * 60;
-  const scale = Math.max(w.total, th + 8 * 60);
-  const td = today();
+  const t = today();
+
+  const editDay = (date: string, patch: Partial<Entry> | null) =>
+    setData(p => p && ({ ...p, entries: setDay(p.entries, date, patch) }));
+  const setSettings = (patch: Partial<Settings>) => setData(p => p && ({ ...p, settings: { ...p.settings, ...patch } }));
+
+  const sub = [
+    `${w.days} ${w.days > 1 ? 'jours travaillés' : 'jour travaillé'}`,
+    w.total > th ? `${fmtHours(w.total - th)} au-delà de ${s.threshold} h` : '',
+    w.total ? `≈ ${fmtEuro(pay.total)} brut` : '',
+  ].filter(Boolean).join(' · ');
+  const pad = { paddingLeft: Math.max(16, insets.left), paddingRight: Math.max(16, insets.right) };
+  const inner = { width: '100%' as const, maxWidth: wide ? 1160 : 760, alignSelf: 'center' as const };
 
   return (
-    <>
-      <Pager title={`Semaine ${isoWeek(monday)}`} sub={fmtWeek(monday)} onPrev={() => setMonday(addDays(monday, -7))} onNext={() => setMonday(addDays(monday, 7))} />
-      {monday !== weekStart(td) && (
-        <Pressable onPress={() => setMonday(weekStart(td))} style={[st.chip, { borderColor: t.ink }]}><Text style={{ color: t.ink, fontWeight: '700' }}>Revenir à cette semaine</Text></Pressable>
-      )}
-      <View style={[st.cols, wide && st.colsWide]}>
-        <View style={[st.hero, wide && st.left]}>
-          <Text style={st.big}>{fmtHours(w.total)}</Text>
-          <Text style={st.heroSub}>travaillées sur {w.days} jour{w.days > 1 ? 's' : ''} · {fmtDecimal(w.total)} h</Text>
-          <View style={st.meterWrap}>
-            <Text style={[st.thLbl, { left: `${(th / scale) * 100}%` }]}>{s.threshold}h</Text>
-            <View style={st.meter}>
-              <View style={[st.meterFill, { width: `${(Math.min(w.total, th) / scale) * 100}%` }]} />
-              <View style={[st.meterOt, { width: `${(Math.max(w.total - th, 0) / scale) * 100}%` }]} />
+    <KeyboardAvoidingView style={[st.fill, { backgroundColor: C.bg }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView ref={scroll} style={st.fill} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}>
+        {/* ---------- En-tête ---------- */}
+        <View style={[st.header, pad, { paddingTop: insets.top + 24 }]}>
+          <View style={inner}>
+            <Text style={st.h1}>Mes heures d'intérim</Text>
+            <Text style={st.soft}>Note tes horaires chaque jour, envoie le relevé le vendredi.</Text>
+            <Nav label={`Semaine ${isoWeek(monday)}`} sub={fmtWeekLong(monday)}
+              onPrev={() => setMonday(addDays(monday, -7))} onNext={() => setMonday(addDays(monday, 7))} />
+            {monday !== weekStart(t) && (
+              <Pressable onPress={() => setMonday(weekStart(t))} style={st.link}><Text style={st.linkTxt}>Revenir à cette semaine</Text></Pressable>
+            )}
+            <View style={st.big}>
+              <Text style={st.bigNum}>{fmtHours(w.total)}</Text>
+              <Text style={[st.soft, st.shrink]}>{sub}</Text>
             </View>
-            <View style={[st.thMark, { left: `${(th / scale) * 100}%` }]} />
+            <View style={st.bar}>
+              <View style={[st.barFill, { width: `${Math.min(100, (w.total / (SCALE * 60)) * 100)}%` }]} />
+              <View style={[st.barMark, { left: `${(s.threshold / SCALE) * 100}%` }]} />
+            </View>
+            <View style={st.legend}>
+              <Text style={st.legendTxt}>0 h</Text>
+              <Text style={[st.legendTxt, st.legendTh, { left: `${(s.threshold / SCALE) * 100}%` }]}>{s.threshold} h</Text>
+              <Text style={st.legendTxt}>{SCALE} h</Text>
+            </View>
+            <Text style={st.status}>{status}</Text>
           </View>
-          <View style={st.figs}>
-            {[['Normales', fmtHours(w.normal)], ['Sup. 25 %', fmtHours(w.ot25)], ['Sup. 50 %', fmtHours(w.ot50)], ['Brut estimé*', fmtEuro(pay.total)]].map(([k, v], i) => (
-              <View key={k} style={[st.fig, i === 3 && { backgroundColor: PINK }]}>
-                <Text style={st.figK}>{k}</Text>
-                <Text style={st.figV} numberOfLines={1} adjustsFontSizeToFit>{v}</Text>
-              </View>
+        </View>
+
+        {/* ---------- Jours ---------- */}
+        <View style={[pad, { paddingVertical: 22 }]}>
+          <View style={[inner, st.days, wide && st.daysWide]}>
+            {weekDays(monday).map((d, i) => (
+              <DayCard key={d} date={d} entry={entryOf(data.entries, d)} isToday={d === t} first={i === 0} wide={wide}
+                placeholder={s.mission || 'Ex. entrepôt, client…'} missions={missions}
+                onChange={p => editDay(d, p)}
+                onCopy={() => {
+                  const prev = entryOf(data.entries, addDays(d, -1));
+                  if (!prev || !entryMinutes(prev)) { setStatus('Rien à copier pour la veille.'); return; }
+                  editDay(d, { start: prev.start, end: prev.end, pause: prev.pause, mission: prev.mission });
+                }}
+                onClear={() => editDay(d, null)} />
             ))}
           </View>
-          <Btn label="Partager le relevé avec l'agence" onPress={onShare} />
         </View>
 
-        <View style={[st.days, wide && st.right]}>
-          {!w.total && <Text style={{ color: t.soft, fontSize: 15, marginBottom: 4 }}>Aucune heure cette semaine. Appuyez sur + à côté d'un jour, ou sur Ajouter.</Text>}
-          {weekDays(monday).map(d => {
-            const list = sortEntries(data.entries.filter(e => e.date === d));
-            const tot = list.reduce((a, e) => a + entryMinutes(e), 0);
-            return (
-              <View key={d} style={[st.day, { backgroundColor: list.length ? t.card : 'transparent', borderColor: d === td ? GREEN : list.length ? 'transparent' : t.line, borderStyle: list.length || d === td ? 'solid' : 'dashed' }]}>
-                <View style={st.date}>
-                  <Text style={{ color: t.soft, fontSize: 13 }}>{dayShort(d)}</Text>
-                  <Text style={[st.dateNum, { color: t.ink }]}>{dayNum(d)}</Text>
-                </View>
-                <View style={[st.fill, { gap: 4 }]}>
-                  {list.map(e => (
-                    <Pressable key={e.id} onPress={() => onEdit(e)} style={[st.item, { backgroundColor: t.bg }]}>
-                      <Text style={[st.time, { color: t.ink }]}>{e.start} – {e.end}</Text>
-                      <Text style={{ color: t.soft, fontSize: 13 }} numberOfLines={1}>{e.mission || 'Sans mission'}{e.pause ? ` · pause ${e.pause} min` : ''}</Text>
-                    </Pressable>
-                  ))}
-                  {!list.length && <Text style={{ color: t.soft }}>{d > td ? '—' : 'Repos'}</Text>}
-                </View>
-                {!!tot && <Text style={[st.dtot, { color: t.ink }]}>{fmtHours(tot)}</Text>}
-                <Pressable accessibilityLabel={`Ajouter des heures le ${fmtDate(d)}`} onPress={() => onAdd(d)} style={st.plus}><Text style={st.plusTxt}>+</Text></Pressable>
-              </View>
-            );
-          })}
+        {/* ---------- Envoyer ---------- */}
+        <View style={[st.send, pad]}>
+          <View style={inner}>
+            <Text style={st.sendH}>Envoyer la semaine</Text>
+            <Text style={st.sendP}>Le relevé se met à jour tout seul. Partage-le ou ouvre-le dans ton appli mail.</Text>
+            <View style={st.pre}><Text style={st.preTxt}>{weekReport(data.entries, monday, s)}</Text></View>
+            <View style={st.row}>
+              <Pressable style={st.sendBtn} onPress={() => Share.share({ message: weekReport(data.entries, monday, s) }).catch(() => {})}>
+                <Text style={st.sendBtnTxt}>Partager le relevé</Text>
+              </Pressable>
+              <Pressable style={[st.sendBtn, { backgroundColor: C.pink }]} onPress={() =>
+                Linking.openURL(mailtoUrl(data.entries, monday, s)).catch(() =>
+                  Alert.alert('Aucune appli mail', 'Utilise « Partager le relevé » pour l\'envoyer autrement.'))}>
+                <Text style={st.sendBtnTxt}>Envoyer par e-mail</Text>
+              </Pressable>
+            </View>
+            <Text style={st.sendNote}>
+              {s.email ? `Destinataire : ${s.email}.` : "Ajoute l'e-mail de ton agence dans « Mes infos » ci-dessous pour le pré-remplir."}
+            </Text>
+          </View>
         </View>
-      </View>
-      <Text style={[st.fine, { color: t.soft }]}>* Estimation brute : taux {fmtEuro(s.rate)}/h, majorations 25 % puis 50 % au-delà de {s.threshold}h, IFM {s.ifm} % et congés payés {s.iccp} %. À vérifier sur votre fiche de paie.</Text>
-    </>
+
+        <MonthSection data={data} pad={pad} inner={inner} wide={wide}
+          openWeek={m => { setMonday(m); scroll.current?.scrollTo({ y: 0, animated: true }); }} />
+
+        <SettingsSection s={s} set={setSettings} data={data} pad={pad} inner={inner}
+          onClear={() => Alert.alert('Tout effacer ?', 'Toutes tes heures seront supprimées de cet appareil.', [
+            { text: 'Annuler', style: 'cancel' },
+            { text: 'Effacer', style: 'destructive', onPress: () => setData(p => p && ({ ...p, entries: [] })) },
+          ])} />
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
-/* ---------------- Mois ---------------- */
-function MonthView({ data, month, setMonth, wide, onShare, openWeek }: {
-  data: Data; month: { y: number; m: number }; setMonth: (m: { y: number; m: number }) => void; wide: boolean
-  onShare: () => void; openWeek: (monday: string) => void
-}) {
-  const t = useT();
-  const s = data.settings;
-  const sum = summarizeMonth(data.entries, month.y, month.m, s);
-  const shift = (n: number) => { const d = new Date(month.y, month.m + n, 1); setMonth({ y: d.getFullYear(), m: d.getMonth() }); };
-  const th = s.threshold * 60;
-  const max = Math.max(th + 8 * 60, ...sum.weeks.map(w => w.total));
-  const name = monthName(month.m);
-  const rows: [string, number][] = [['Heures + majorations', sum.pay.base], [`Fin de mission (${s.ifm} %)`, sum.pay.ifm], [`Congés payés (${s.iccp} %)`, sum.pay.iccp]];
-
+/* ---------- Éléments communs ---------- */
+function Nav({ label, sub, onPrev, onNext }: { label: string; sub: string; onPrev: () => void; onNext: () => void }) {
   return (
-    <>
-      <Pager title={`${name[0].toUpperCase()}${name.slice(1)} ${month.y}`} sub={`${sum.days} jour${sum.days > 1 ? 's' : ''} travaillé${sum.days > 1 ? 's' : ''}`} onPrev={() => shift(-1)} onNext={() => shift(1)} />
-      <View style={[st.cols, wide && st.colsWide]}>
-        <View style={[st.hero, wide && st.left]}>
-          <Text style={st.big}>{fmtHours(Math.round(sum.total))}</Text>
-          <Text style={st.heroSub}>dont {fmtHours(Math.round(sum.ot))} d'heures supplémentaires</Text>
-          {rows.map(([k, v]) => (
-            <View key={k} style={st.payRow}><Text style={st.payK}>{k}</Text><Text style={st.payV}>{fmtEuro(v)}</Text></View>
-          ))}
-          <View style={st.payTot}><Text style={[st.payK, { fontWeight: '700', fontSize: 16 }]}>Brut estimé</Text><Text style={[st.payV, { fontSize: 26 }]}>{fmtEuro(sum.pay.total)}</Text></View>
-          <Btn label="Partager le tableau (CSV)" onPress={onShare} />
-        </View>
-        <View style={[st.panel, { backgroundColor: t.card }, wide && st.right]}>
-          <Text style={[st.h2, { color: t.ink }]}>Par semaine</Text>
-          {!sum.weeks.length && <Text style={{ color: t.soft }}>Aucune heure saisie ce mois-ci.</Text>}
-          {sum.weeks.map(w => (
-            <Pressable key={w.monday} onPress={() => openWeek(w.monday)} style={st.barRow}>
-              <View style={{ width: 70 }}>
-                <Text style={{ color: t.ink, fontWeight: '700' }}>S{isoWeek(w.monday)}</Text>
-                <Text style={{ color: t.soft, fontSize: 12 }}>{fmtWeek(w.monday).split(' ').slice(0, 3).join(' ')}</Text>
-              </View>
-              <View style={[st.track, { backgroundColor: t.line }]}>
-                <View style={{ width: `${(Math.min(w.total, th) / max) * 100}%`, backgroundColor: GREEN, borderTopLeftRadius: 7, borderBottomLeftRadius: 7 }} />
-                <View style={{ width: `${(Math.max(w.total - th, 0) / max) * 100}%`, backgroundColor: '#ff8fab', borderTopRightRadius: 7, borderBottomRightRadius: 7 }} />
-              </View>
-              <Text style={[st.barVal, { color: t.ink }]}>{fmtHours(w.total)}</Text>
-            </Pressable>
-          ))}
-          <Text style={[st.fine, { color: t.soft }]}>Rose : heures au-delà de {s.threshold}h. Les semaines à cheval sur deux mois sont réparties au prorata des jours.</Text>
-        </View>
+    <View style={st.nav}>
+      <Pressable accessibilityLabel="Précédent" onPress={onPrev} style={st.navBtn}><Text style={st.navArrow}>‹</Text></Pressable>
+      <View style={st.navLab}>
+        <Text style={st.navTxt}>{label}</Text>
+        <Text style={st.navSub}>{sub}</Text>
       </View>
-    </>
-  );
-}
-
-/* ---------------- Réglages ---------------- */
-function NumField({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
-  const t = useT();
-  const [txt, setTxt] = useState(String(value).replace('.', ','));
-  useEffect(() => { setTxt(String(value).replace('.', ',')); }, [value]);
-  return (
-    <View style={st.field}>
-      <Text style={[st.label, { color: t.ink }]}>{label}</Text>
-      <TextInput value={txt} keyboardType="decimal-pad" style={[st.input, { color: t.ink, borderColor: t.line, backgroundColor: t.bg }]}
-        onChangeText={v => { setTxt(v); const n = parseFloat(v.replace(',', '.')); if (!Number.isNaN(n)) onChange(n); }} />
+      <Pressable accessibilityLabel="Suivant" onPress={onNext} style={st.navBtn}><Text style={st.navArrow}>›</Text></Pressable>
     </View>
   );
 }
 
-function SettingsView({ s, set, count, wide, onExport, onClear }: {
-  s: Settings; set: (p: Partial<Settings>) => void; count: number; wide: boolean
-  onExport: () => void; onClear: () => void
-}) {
-  const t = useT();
+function Field({ label, style, ...props }: { label: string; style?: object } & React.ComponentProps<typeof TextInput>) {
   return (
-    <>
-      <Pager title="Réglages" sub={`${count} saisie${count > 1 ? 's' : ''} sur cet appareil`} />
-      <View style={[st.cols, wide && st.colsWide]}>
-        <View style={[st.panel, { backgroundColor: t.card, gap: 12 }, wide && st.left]}>
-          <Text style={[st.h2, { color: t.ink }]}>Ma paie</Text>
-          <View style={st.field}>
-            <Text style={[st.label, { color: t.ink }]}>Agence d'intérim</Text>
-            <TextInput value={s.agency} onChangeText={v => set({ agency: v })} placeholder="Nom de l'agence" placeholderTextColor={t.soft}
-              style={[st.input, { color: t.ink, borderColor: t.line, backgroundColor: t.bg }]} />
-          </View>
-          <NumField label="Taux horaire brut (€)" value={s.rate} onChange={n => set({ rate: n })} />
-          <NumField label="Durée hebdo avant heures sup. (h)" value={s.threshold} onChange={n => set({ threshold: n })} />
-          <View style={st.row2}>
-            <View style={st.fill}><NumField label="IFM (%)" value={s.ifm} onChange={n => set({ ifm: n })} /></View>
-            <View style={st.fill}><NumField label="Congés payés (%)" value={s.iccp} onChange={n => set({ iccp: n })} /></View>
-          </View>
-        </View>
-        <View style={[st.panel, { backgroundColor: t.card, gap: 12 }, wide && st.right]}>
-          <Text style={[st.h2, { color: t.ink }]}>Mes données</Text>
-          <Btn label="Exporter une sauvegarde" color={t.ink} onPress={onExport} />
-          <Btn label="Effacer toutes les saisies" color={t.danger} onPress={onClear} />
-        </View>
-      </View>
-    </>
+    <View style={[st.field, style]}>
+      <Text style={st.label}>{label}</Text>
+      <TextInput placeholderTextColor={C.mute} style={st.input} {...props} />
+    </View>
   );
 }
 
-/* ---------------- Saisie ---------------- */
-const PRESETS: [string, string, string][] = [['Journée', '08:00', '17:00'], ['Matin', '05:00', '13:00'], ['Après-midi', '13:00', '21:00'], ['Nuit', '21:00', '05:00']];
-
-const shiftTime = (hhmm: string, delta: number) => {
-  const m = ((toMin(isValidTime(hhmm) ? hhmm : '08:00') + delta) % 1440 + 1440) % 1440;
-  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-};
 const maskTime = (v: string) => {
   const d = v.replace(/\D/g, '').slice(0, 4);
   return d.length > 2 ? `${d.slice(0, 2)}:${d.slice(2)}` : d;
 };
 
-function TimeField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  const t = useT();
+/* ---------- Carte d'un jour ---------- */
+function DayCard({ date, entry, isToday, first, wide, placeholder, missions, onChange, onCopy, onClear }: {
+  date: string; entry?: Entry; isToday: boolean; first: boolean; wide: boolean; placeholder: string; missions: string[]
+  onChange: (p: Partial<Entry>) => void; onCopy: () => void; onClear: () => void
+}) {
+  const m = entry ? entryMinutes(entry) : 0;
+  const bad = (v?: string) => !!v && v.length === 5 && !isValidTime(v);
+  const [focus, setFocus] = useState(false);
+  const sugg = focus ? missions.filter(x => x !== entry?.mission && x.toLowerCase().includes((entry?.mission ?? '').toLowerCase())).slice(0, 3) : [];
   return (
-    <View style={[st.field, st.fill]}>
-      <Text style={[st.label, { color: t.ink }]}>{label}</Text>
-      <View style={st.timeRow}>
-        <Pressable accessibilityLabel={`${label} moins 15 minutes`} onPress={() => onChange(shiftTime(value, -15))} style={[st.step, { backgroundColor: t.card }]}><Text style={[st.stepTxt, { color: t.ink }]}>−</Text></Pressable>
-        <TextInput value={value} onChangeText={v => onChange(maskTime(v))} keyboardType="number-pad" maxLength={5}
-          style={[st.input, st.timeInput, { color: t.ink, borderColor: isValidTime(value) ? t.line : t.danger, backgroundColor: t.bg }]} />
-        <Pressable accessibilityLabel={`${label} plus 15 minutes`} onPress={() => onChange(shiftTime(value, 15))} style={[st.step, { backgroundColor: t.card }]}><Text style={[st.stepTxt, { color: t.ink }]}>+</Text></Pressable>
+    <View style={[st.day, isToday && st.today, wide && st.dayWide]}>
+      <View style={st.dh}>
+        <Text style={st.dhTitle}>{dayLong(date)} <Text style={st.dhDate}>{fmtShort(date)}</Text></Text>
+        <Text style={m ? st.dt : st.dtZero}>{m ? fmtHours(m) : '—'}</Text>
+      </View>
+      <View style={st.g}>
+        <Field label="Début" style={st.fill} value={entry?.start ?? ''} placeholder="--:--" keyboardType="number-pad" maxLength={5}
+          onChangeText={v => onChange({ start: maskTime(v) })} />
+        <Field label="Fin" style={st.fill} value={entry?.end ?? ''} placeholder="--:--" keyboardType="number-pad" maxLength={5}
+          onChangeText={v => onChange({ end: maskTime(v) })} />
+        <Field label="Pause (min)" style={st.fill} value={entry?.pause ? String(entry.pause) : ''} placeholder="0" keyboardType="number-pad"
+          onChangeText={v => onChange({ pause: parseInt(v.replace(/\D/g, ''), 10) || 0 })} />
+      </View>
+      {(bad(entry?.start) || bad(entry?.end)) && <Text style={st.hintBad}>Heure invalide : utilise le format 08:30.</Text>}
+      {!!m && entry!.end <= entry!.start && <Text style={st.hint}>Fin le lendemain (poste de nuit)</Text>}
+      <Field label="Mission / lieu" style={{ marginTop: 8 }} value={entry?.mission ?? ''} placeholder={placeholder}
+        onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} onChangeText={v => onChange({ mission: v })} />
+      {!!sugg.length && (
+        <View style={st.acts}>
+          {sugg.map(x => <Pressable key={x} onPress={() => onChange({ mission: x })} style={st.act}><Text style={st.actTxt}>{x}</Text></Pressable>)}
+        </View>
+      )}
+      <View style={st.acts}>
+        {!first && <Pressable onPress={onCopy} style={st.act}><Text style={st.actTxt}>Même horaire que la veille</Text></Pressable>}
+        <Pressable onPress={onClear} style={st.act}><Text style={st.actTxt}>Repos / effacer</Text></Pressable>
       </View>
     </View>
   );
 }
 
-function EntrySheet({ draft, missions, onClose, onSave, onDelete }: {
-  draft: Draft | null; missions: string[]; onClose: () => void; onSave: (d: Draft) => void; onDelete: (id: string) => void
+/* ---------- Ce mois-ci ---------- */
+function MonthSection({ data, pad, inner, wide, openWeek }: {
+  data: Data; pad: object; inner: object; wide: boolean; openWeek: (m: string) => void
 }) {
-  const t = useT();
-  const insets = useSafeAreaInsets();
-  const [d, setD] = useState<Draft | null>(draft);
-  useEffect(() => { setD(draft); }, [draft]);
-  if (!d) return null;
-  const ok = isValidTime(d.start) && isValidTime(d.end);
-  const mins = ok ? entryMinutes({ start: d.start, end: d.end, pause: parseInt(d.pause, 10) || 0 }) : 0;
-  const up = (p: Partial<Draft>) => setD({ ...d, ...p });
-  const sugg = missions.filter(m => m !== d.mission && m.toLowerCase().includes(d.mission.toLowerCase())).slice(0, 4);
+  const [mo, setMo] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
+  const s = data.settings;
+  const sum = summarizeMonth(data.entries, mo.y, mo.m, s);
+  const shift = (n: number) => { const d = new Date(mo.y, mo.m + n, 1); setMo({ y: d.getFullYear(), m: d.getMonth() }); };
+  const th = s.threshold * 60;
+  const max = Math.max(SCALE * 60, ...sum.weeks.map(w => w.total));
+  const name = monthName(mo.m);
+  const prefix = `${mo.y}-${String(mo.m + 1).padStart(2, '0')}`;
+  const rows: [string, number][] = [['Heures + majorations', sum.pay.base], [`Fin de mission (${s.ifm} %)`, sum.pay.ifm], [`Congés payés (${s.iccp} %)`, sum.pay.iccp]];
 
   return (
-    <Modal visible={!!draft} transparent animationType="slide" onRequestClose={onClose} supportedOrientations={['portrait', 'landscape']}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={st.scrim}>
-        <Pressable style={st.fill} onPress={onClose} accessibilityLabel="Fermer" />
-        <View style={[st.sheet, { backgroundColor: t.bg, paddingBottom: insets.bottom + 16 }]}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12 }}>
-            <View style={st.sheetHead}>
-              <Text style={[st.h2, { color: t.ink, marginBottom: 0 }]}>{draft?.id ? 'Modifier' : 'Ajouter'} des heures</Text>
-              <Pressable onPress={onClose} style={[st.round, { backgroundColor: t.card }]} accessibilityLabel="Fermer"><Text style={[st.arrow, { color: t.ink }]}>×</Text></Pressable>
+    <View style={[st.month, pad]}>
+      <View style={inner}>
+        <Text style={st.h2}>Ce mois-ci</Text>
+        <Nav label={`${name[0].toUpperCase()}${name.slice(1)} ${mo.y}`} sub={`${sum.days} ${sum.days > 1 ? 'jours travaillés' : 'jour travaillé'}`}
+          onPrev={() => shift(-1)} onNext={() => shift(1)} />
+        <View style={wide ? st.mgridWide : undefined}>
+          <View style={wide ? st.fill : undefined}>
+            <View style={st.big}>
+              <Text style={st.bigNum}>{fmtHours(Math.round(sum.total))}</Text>
+              <Text style={[st.soft, st.shrink]}>{sum.ot ? `dont ${fmtHours(Math.round(sum.ot))} d'heures sup.` : 'ce mois-ci'} · {fmtDecimal(sum.total)} h</Text>
             </View>
-
-            <View style={[st.dateRow, { backgroundColor: t.card }]}>
-              <Pressable onPress={() => up({ date: addDays(d.date, -1) })} style={st.round} accessibilityLabel="Jour précédent"><Text style={[st.arrow, { color: t.ink }]}>‹</Text></Pressable>
-              <Text style={[st.dateTxt, { color: t.ink }]}>{fmtDate(d.date)}</Text>
-              <Pressable onPress={() => up({ date: addDays(d.date, 1) })} style={st.round} accessibilityLabel="Jour suivant"><Text style={[st.arrow, { color: t.ink }]}>›</Text></Pressable>
+            <View style={{ marginTop: 16 }}>
+              {rows.map(([k, v]) => (
+                <View key={k} style={st.payRow}><Text style={st.soft}>{k}</Text><Text style={st.payV}>{fmtEuro(v)}</Text></View>
+              ))}
+              <View style={st.payTot}><Text style={st.payTotK}>Brut estimé</Text><Text style={st.payTotV}>{fmtEuro(sum.pay.total)}</Text></View>
             </View>
-
-            <View style={st.presets}>
-              {PRESETS.map(([n, a, b]) => {
-                const on = d.start === a && d.end === b;
-                return (
-                  <Pressable key={n} onPress={() => up({ start: a, end: b })} style={[st.preset, { backgroundColor: on ? PINK : t.card }]}>
-                    <Text style={{ color: on ? NIGHT : t.ink, fontWeight: on ? '700' : '500' }}>{n}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={st.row2}>
-              <TimeField label="Début" value={d.start} onChange={v => up({ start: v })} />
-              <TimeField label="Fin" value={d.end} onChange={v => up({ end: v })} />
-            </View>
-
-            <View style={st.field}>
-              <Text style={[st.label, { color: t.ink }]}>Pause (minutes)</Text>
-              <View style={st.presets}>
-                {['0', '30', '45', '60'].map(p => (
-                  <Pressable key={p} onPress={() => up({ pause: p })} style={[st.preset, { backgroundColor: d.pause === p ? PINK : t.card }]}>
-                    <Text style={{ color: d.pause === p ? NIGHT : t.ink, fontWeight: '600' }}>{p} min</Text>
-                  </Pressable>
-                ))}
-                <TextInput value={d.pause} onChangeText={v => up({ pause: v.replace(/\D/g, '') })} keyboardType="number-pad"
-                  style={[st.input, { width: 80, color: t.ink, borderColor: t.line }]} />
-              </View>
-            </View>
-
-            <View style={st.field}>
-              <Text style={[st.label, { color: t.ink }]}>Mission / entreprise</Text>
-              <TextInput value={d.mission} onChangeText={v => up({ mission: v })} placeholder="Ex. Logistique Nord" placeholderTextColor={t.soft}
-                style={[st.input, { color: t.ink, borderColor: t.line }]} />
-              {!!sugg.length && (
-                <View style={st.presets}>
-                  {sugg.map(m => <Pressable key={m} onPress={() => up({ mission: m })} style={[st.preset, { backgroundColor: t.card }]}><Text style={{ color: t.ink }}>{m}</Text></Pressable>)}
+            <Text style={st.note}>Estimation : taux {fmtEuro(s.rate)}/h, +25 % puis +50 % au-delà de {s.threshold} h + 8 h. Seule ta fiche de paie fait foi.</Text>
+          </View>
+          <View style={wide ? st.fill : undefined}>
+            <Text style={st.h3}>Par semaine</Text>
+            {!sum.weeks.length && <Text style={st.soft}>Aucune heure saisie ce mois-ci.</Text>}
+            {sum.weeks.map(w => (
+              <Pressable key={w.monday} onPress={() => openWeek(w.monday)} style={st.barRow}>
+                <View style={{ width: 72 }}>
+                  <Text style={st.lbl}>S{isoWeek(w.monday)}</Text>
+                  <Text style={st.lblSub}>{fmtWeek(w.monday).split(' ').slice(0, 3).join(' ')}</Text>
                 </View>
-              )}
-            </View>
-
-            <View style={st.field}>
-              <Text style={[st.label, { color: t.ink }]}>Note</Text>
-              <TextInput value={d.note ?? ''} onChangeText={v => up({ note: v })} placeholder="Facultatif" placeholderTextColor={t.soft} multiline
-                style={[st.input, { color: t.ink, borderColor: t.line, minHeight: 64 }]} />
-            </View>
-
-            <View style={st.sum}>
-              <Text style={{ color: NIGHT, fontWeight: '500' }}>Durée</Text>
-              <Text style={st.sumV}>{fmtHours(mins)}</Text>
-              {ok && d.end <= d.start && <Text style={{ color: NIGHT, marginLeft: 'auto' }}>fin le lendemain</Text>}
-            </View>
-
-            <View style={st.row2}>
-              {!!draft?.id && (
-                <Pressable onPress={() => onDelete(draft.id)} style={[st.ghost, { borderColor: t.danger, paddingHorizontal: 18 }]}>
-                  <Text style={[st.ghostTxt, { color: t.danger }]}>Supprimer</Text>
-                </Pressable>
-              )}
-              <Pressable disabled={!ok} onPress={() => onSave(d)} style={[st.primary, { backgroundColor: t === dark ? PINK : NIGHT, opacity: ok ? 1 : 0.4 }]}>
-                <Text style={[st.primaryTxt, { color: t === dark ? NIGHT : '#fff' }]}>Enregistrer</Text>
+                <View style={st.track}>
+                  <View style={{ width: `${(Math.min(w.total, th) / max) * 100}%`, backgroundColor: C.sky }} />
+                  <View style={{ width: `${(Math.max(w.total - th, 0) / max) * 100}%`, backgroundColor: C.pink }} />
+                </View>
+                <Text style={st.val}>{fmtHours(w.total)}</Text>
               </Pressable>
-            </View>
-          </ScrollView>
+            ))}
+            {!!sum.weeks.length && (
+              <Pressable style={[st.ghost, { marginTop: 10 }]} onPress={() =>
+                Share.share({ message: toCSV(data.entries.filter(e => e.date.startsWith(prefix) && entryMinutes(e))) }).catch(() => {})}>
+                <Text style={st.ghostTxt}>Partager le tableau du mois (CSV)</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      </View>
+    </View>
+  );
+}
+
+/* ---------- Mes infos / réglages ---------- */
+function Details({ title, children }: { title: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={st.details}>
+      <Pressable onPress={() => setOpen(!open)} style={st.summary} accessibilityRole="button" accessibilityState={{ expanded: open }}>
+        <Text style={st.summaryTxt}>{open ? '▾' : '▸'}  {title}</Text>
+      </Pressable>
+      {open && <View style={{ gap: 10, marginTop: 6 }}>{children}</View>}
+    </View>
+  );
+}
+
+function NumField({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
+  const [txt, setTxt] = useState(String(value).replace('.', ','));
+  return (
+    <Field label={label} value={txt} keyboardType="decimal-pad"
+      onChangeText={v => { setTxt(v); const n = parseFloat(v.replace(',', '.')); if (!Number.isNaN(n)) onChange(n); }} />
+  );
+}
+
+function SettingsSection({ s, set, data, pad, inner, onClear }: {
+  s: Settings; set: (p: Partial<Settings>) => void; data: Data; pad: object; inner: object; onClear: () => void
+}) {
+  const count = data.entries.filter(e => entryMinutes(e)).length;
+  return (
+    <View style={[pad, { paddingTop: 18 }]}>
+      <View style={inner}>
+        <Details title="Mes infos (nom, agence, mission)">
+          <Field label="Ton nom" value={s.name} placeholder="Prénom Nom" autoComplete="name" onChangeText={v => set({ name: v })} />
+          <Field label="Agence d'intérim" value={s.agency} placeholder="Nom de l'agence" onChangeText={v => set({ agency: v })} />
+          <Field label="E-mail de l'agence" value={s.email} placeholder="agence@exemple.fr" keyboardType="email-address" autoCapitalize="none"
+            onChangeText={v => set({ email: v })} />
+          <Field label="Mission / entreprise utilisatrice par défaut" value={s.mission} placeholder="Ex. entrepôt, client…" onChangeText={v => set({ mission: v })} />
+        </Details>
+        <Details title="Ma paie (taux, heures sup.)">
+          <NumField label="Taux horaire brut (€)" value={s.rate} onChange={n => set({ rate: n })} />
+          <NumField label="Heures sup. au-delà de (h/sem.)" value={s.threshold} onChange={n => set({ threshold: n })} />
+          <NumField label="Fin de mission – IFM (%)" value={s.ifm} onChange={n => set({ ifm: n })} />
+          <NumField label="Congés payés (%)" value={s.iccp} onChange={n => set({ iccp: n })} />
+        </Details>
+        <Details title={`Mes données (${count} ${count > 1 ? 'jours saisis' : 'jour saisi'})`}>
+          <Pressable style={st.ghost} onPress={() => Share.share({ message: JSON.stringify(data) }).catch(() => {})}>
+            <Text style={st.ghostTxt}>Exporter une sauvegarde</Text>
+          </Pressable>
+          <Pressable style={[st.ghost, { borderColor: C.pink }]} onPress={onClear}>
+            <Text style={[st.ghostTxt, { color: C.pink }]}>Effacer toutes les heures</Text>
+          </Pressable>
+        </Details>
+      </View>
+    </View>
   );
 }
 
 const st = StyleSheet.create({
   fill: { flex: 1 },
-  side: { width: 200, paddingHorizontal: 14, gap: 6, borderRightWidth: 1 },
-  sideBtn: { minHeight: 48, borderRadius: 14, justifyContent: 'center', paddingHorizontal: 14 },
-  brand: { fontSize: 18, fontWeight: '800', marginBottom: 24, marginLeft: 6 },
-  tabbar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', gap: 6, paddingTop: 6, paddingHorizontal: 8, borderTopWidth: 1 },
-  tabBtn: { flex: 1, minHeight: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  tabTxt: { fontSize: 15, fontWeight: '600' },
-  pager: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
-  h1: { fontSize: 34, fontWeight: '800', letterSpacing: -0.5 },
-  h2: { fontSize: 22, fontWeight: '800', marginBottom: 6 },
-  round: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  arrow: { fontSize: 26, lineHeight: 30 },
-  chip: { alignSelf: 'flex-start', borderWidth: 2, borderRadius: 22, paddingHorizontal: 16, minHeight: 40, justifyContent: 'center', marginBottom: 14 },
-  cols: { gap: 16 },
-  colsWide: { flexDirection: 'row', alignItems: 'flex-start' },
-  left: { flex: 5 },
-  right: { flex: 7 },
-  hero: { backgroundColor: GREEN, borderRadius: 24, padding: 20 },
-  big: { fontSize: 76, fontWeight: '800', color: NIGHT, letterSpacing: -2, lineHeight: 80 },
-  heroSub: { color: NIGHT, fontWeight: '500', marginBottom: 14 },
-  meterWrap: { marginTop: 16, marginBottom: 18 },
-  meter: { height: 18, borderRadius: 9, backgroundColor: 'rgba(4,20,13,0.18)', flexDirection: 'row', overflow: 'hidden' },
-  meterFill: { backgroundColor: NIGHT },
-  meterOt: { backgroundColor: PINK },
-  thMark: { position: 'absolute', top: 14, bottom: -6, width: 2, backgroundColor: NIGHT },
-  thLbl: { fontSize: 13, fontWeight: '700', color: NIGHT, marginLeft: -14, marginBottom: 2 },
-  figs: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 18 },
-  fig: { flexGrow: 1, flexBasis: '45%', backgroundColor: 'rgba(255,255,255,0.22)', borderRadius: 14, padding: 12 },
-  figK: { fontSize: 13, color: NIGHT, fontWeight: '500' },
-  figV: { fontSize: 24, color: NIGHT, fontWeight: '800' },
-  ghost: { minHeight: 48, borderRadius: 14, borderWidth: 2, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  ghostTxt: { fontWeight: '700', fontSize: 16 },
-  days: { gap: 8 },
-  day: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8, paddingLeft: 10, borderRadius: 18, borderWidth: 2, minHeight: 64 },
-  date: { width: 44, alignItems: 'center' },
-  dateNum: { fontSize: 24, fontWeight: '800' },
-  item: { borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6, minHeight: 44, justifyContent: 'center' },
-  time: { fontWeight: '700', fontSize: 16, fontVariant: ['tabular-nums'] },
-  dtot: { fontWeight: '800', fontSize: 17, fontVariant: ['tabular-nums'] },
-  plus: { width: 44, height: 44, borderRadius: 22, backgroundColor: PINK, alignItems: 'center', justifyContent: 'center' },
-  plusTxt: { fontSize: 24, fontWeight: '700', color: NIGHT },
-  fine: { fontSize: 13, marginTop: 16 },
-  fab: { position: 'absolute', right: 16, height: 56, paddingHorizontal: 22, borderRadius: 28, justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 6 },
-  fabTxt: { fontWeight: '800', fontSize: 17 },
-  toast: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, backgroundColor: NIGHT, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 16 },
-  toastTxt: { color: '#fff', flex: 1 },
-  undo: { color: PINK, fontWeight: '800' },
-  panel: { borderRadius: 24, padding: 20 },
-  payRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 9, borderBottomWidth: 1, borderColor: 'rgba(4,20,13,0.2)' },
-  payK: { color: NIGHT, fontSize: 14 },
-  payV: { color: NIGHT, fontWeight: '800', fontSize: 18 },
-  payTot: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: PINK, borderRadius: 14, padding: 14, marginVertical: 14 },
-  barRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52 },
-  track: { flex: 1, height: 14, borderRadius: 7, flexDirection: 'row' },
-  barVal: { width: 56, textAlign: 'right', fontWeight: '800' },
-  field: { gap: 6 },
-  label: { fontSize: 14, fontWeight: '500' },
-  input: { minHeight: 48, borderWidth: 2, borderRadius: 12, paddingHorizontal: 12, fontSize: 16 },
-  row2: { flexDirection: 'row', gap: 12 },
-  scrim: { flex: 1, backgroundColor: 'rgba(4,20,13,0.5)', justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, maxHeight: '92%', width: '100%', maxWidth: 560, alignSelf: 'center' },
-  sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  dateRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderRadius: 14, padding: 4 },
-  dateTxt: { fontSize: 17, fontWeight: '700' },
-  presets: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
-  preset: { minHeight: 40, paddingHorizontal: 14, borderRadius: 20, justifyContent: 'center' },
-  timeRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  timeInput: { flex: 1, textAlign: 'center', fontSize: 20, fontWeight: '700', paddingHorizontal: 4 },
-  step: { width: 36, height: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  stepTxt: { fontSize: 22, fontWeight: '700' },
-  sum: { flexDirection: 'row', alignItems: 'baseline', gap: 10, backgroundColor: GREEN, borderRadius: 14, paddingVertical: 10, paddingHorizontal: 14 },
-  sumV: { fontSize: 28, fontWeight: '800', color: NIGHT },
-  primary: { flex: 1, minHeight: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  primaryTxt: { fontWeight: '800', fontSize: 17 },
+  shrink: { flexShrink: 1 },
+  header: { paddingBottom: 22, borderBottomWidth: 1, borderColor: C.line },
+  h1: { color: C.ink, fontSize: 38, fontWeight: '300', lineHeight: 42, marginBottom: 6 },
+  h2: { color: C.ink, fontSize: 28, fontWeight: '700', marginTop: 18 },
+  h3: { color: C.ink, fontSize: 19, fontWeight: '700', marginTop: 18, marginBottom: 8 },
+  soft: { color: C.soft, fontSize: 16 },
+  nav: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 18 },
+  navBtn: { width: 48, height: 44, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
+  navArrow: { color: C.ink, fontSize: 24, fontWeight: '600', lineHeight: 28 },
+  navLab: { flex: 1, alignItems: 'center' },
+  navTxt: { color: C.ink, fontWeight: '600', fontSize: 16 },
+  navSub: { color: C.soft, fontSize: 14 },
+  link: { alignSelf: 'center', minHeight: 44, justifyContent: 'center' },
+  linkTxt: { color: C.sky, fontWeight: '600', textDecorationLine: 'underline' },
+  big: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 14, rowGap: 4, marginTop: 18 },
+  bigNum: { color: C.sky, fontSize: 60, fontWeight: '700', lineHeight: 64 },
+  bar: { height: 10, borderRadius: 6, backgroundColor: C.field, marginTop: 14, overflow: 'hidden' },
+  barFill: { height: '100%', backgroundColor: C.sky },
+  barMark: { position: 'absolute', top: 0, bottom: 0, width: 2, backgroundColor: C.pink },
+  legend: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4, height: 20 },
+  legendTxt: { color: C.soft, fontSize: 13 },
+  legendTh: { position: 'absolute', color: C.pink, marginLeft: -14 },
+  status: { color: C.soft, fontSize: 14, marginTop: 10, minHeight: 20 },
+  days: { gap: 12 },
+  daysWide: { flexDirection: 'row', flexWrap: 'wrap' },
+  day: { backgroundColor: C.card, borderRadius: 16, padding: 14, borderWidth: 1, borderColor: C.line },
+  dayWide: { width: '49%', flexGrow: 1, flexBasis: '45%' },
+  today: { borderColor: C.sky, borderWidth: 2 },
+  dh: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 },
+  dhTitle: { color: C.ink, fontSize: 19, fontWeight: '700' },
+  dhDate: { color: C.soft, fontSize: 15, fontWeight: '400' },
+  dt: { color: C.sky, fontSize: 20, fontWeight: '700' },
+  dtZero: { color: C.zero, fontSize: 15 },
+  g: { flexDirection: 'row', gap: 8 },
+  field: { gap: 4 },
+  label: { color: C.soft, fontSize: 13 },
+  input: { minHeight: 44, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: C.field, paddingHorizontal: 10, fontSize: 16, color: C.ink },
+  hint: { color: C.sky, fontSize: 13, marginTop: 6 },
+  hintBad: { color: C.pink, fontSize: 13, marginTop: 6 },
+  acts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  act: { minHeight: 40, borderRadius: 12, borderWidth: 1, borderColor: C.line, paddingHorizontal: 12, justifyContent: 'center' },
+  actTxt: { color: C.ink, fontSize: 14 },
+  send: { backgroundColor: C.sky, paddingTop: 26, paddingBottom: 30, marginTop: 6 },
+  sendH: { color: C.bg, fontSize: 30, fontWeight: '700', marginBottom: 6 },
+  sendP: { color: C.bg, fontSize: 16, marginBottom: 14 },
+  pre: { backgroundColor: '#fff', borderRadius: 14, padding: 14, marginBottom: 14 },
+  preTxt: { color: C.bg, fontSize: 13, lineHeight: 20, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  sendBtn: { backgroundColor: C.bg, borderRadius: 12, minHeight: 48, paddingHorizontal: 18, justifyContent: 'center' },
+  sendBtnTxt: { color: '#fff', fontWeight: '600', fontSize: 16 },
+  sendNote: { color: C.bg, fontSize: 14, marginTop: 10 },
+  month: { paddingBottom: 28, borderBottomWidth: 1, borderColor: C.line },
+  mgridWide: { flexDirection: 'row', gap: 40 },
+  payRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 9, borderBottomWidth: 1, borderColor: C.line },
+  payV: { color: C.ink, fontWeight: '600', fontSize: 16 },
+  payTot: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: C.card, borderRadius: 12, padding: 14, marginTop: 10 },
+  payTotK: { color: C.ink, fontWeight: '600', fontSize: 16 },
+  payTotV: { color: C.sky, fontWeight: '700', fontSize: 24 },
+  note: { color: C.mute, fontSize: 13, marginTop: 10 },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48 },
+  lbl: { color: C.ink, fontWeight: '600' },
+  lblSub: { color: C.soft, fontSize: 12 },
+  track: { flex: 1, height: 10, borderRadius: 6, backgroundColor: C.field, flexDirection: 'row', overflow: 'hidden' },
+  val: { width: 56, textAlign: 'right', color: C.sky, fontWeight: '700' },
+  ghost: { minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  ghostTxt: { color: C.ink, fontWeight: '600' },
+  details: { borderBottomWidth: 1, borderColor: C.line, paddingTop: 4, paddingBottom: 12 },
+  summary: { minHeight: 44, justifyContent: 'center' },
+  summaryTxt: { color: C.ink, fontSize: 18, fontWeight: '600' },
 });
